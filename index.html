@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="theme-color" content="#14453a">
+<title>Mes absences</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1 id="title">Mes absences</h1></header>
+<main id="view"></main>
+<button id="add" aria-label="Nouvelle absence">+</button>
+<nav>
+  <button data-tab="home">Soldes</button>
+  <button data-tab="calendar">Calendrier</button>
+  <button data-tab="list">Absences</button>
+  <button data-tab="export">Export</button>
+  <button data-tab="settings">Réglages</button>
+</nav>
+<dialog id="dialog"></dialog>
+<div id="lock" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script src="logic.js"></script>
+<script src="exports.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
