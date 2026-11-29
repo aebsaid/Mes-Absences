@@ -143,19 +143,34 @@
     return out.sort((a, b) => a.due < b.due ? -1 : 1);
   }
 
+  /* Manque à gagner estimé : jours non rémunérés × heures par jour × tarif horaire.
+     Accepté = confirmé ; Prévu et Demandé = en attente ; Refusé = ignoré. */
+  const amount = (nbDays, settings) => round(nbDays * settings.hoursPerDay * settings.hourlyRate);
+  function loss(data, from, to) {
+    let days = 0, pendingDays = 0;
+    for (const a of data.absences) {
+      const t = data.types.find(x => x.id === a.typeId);
+      if (!t || !t.unpaid || a.status === 'refuse') continue;
+      const n = countDays(a, data.settings, from, to);
+      if (a.status === 'accepte') days += n; else pendingDays += n;
+    }
+    return { days, pendingDays, hours: round(days * data.settings.hoursPerDay),
+      amount: amount(days, data.settings), pendingAmount: amount(pendingDays, data.settings) };
+  }
+
   function defaultData(today) {
     const type = (id, name, color, extra) => Object.assign({ id, name, color, hasBalance: false,
-      monthlyRate: 0, initialOld: 0, initialCurrent: 0, resetYearly: false, proof: false }, extra);
+      monthlyRate: 0, initialOld: 0, initialCurrent: 0, resetYearly: false, proof: false, unpaid: false }, extra);
     return {
       version: 1,
       settings: { startDate: today.slice(0, 8) + '01', pentecoteTravaillee: false, requestLeadDays: 30,
-        name: '', employer: '', notifications: false },
+        name: '', employer: '', notifications: false, hourlyRate: 0, hoursPerDay: 7 },
       types: [
         type('cp', 'Congés payés', '#1f6f5c', { hasBalance: true, monthlyRate: 25 / 12 }),
         type('rtt', 'RTT', '#3b5bdb', { hasBalance: true, monthlyRate: 10 / 12 }),
         type('recup', 'Récupération', '#7048a8', { hasBalance: true }),
         type('maladie', 'Maladie', '#c2410c', { proof: true }),
-        type('sanssolde', 'Sans solde', '#6b7280'),
+        type('sanssolde', 'Sans solde', '#6b7280', { unpaid: true }),
         type('famille', 'Événement familial', '#a61e4d'),
         type('formation', 'Formation', '#8a6d1d')
       ],
@@ -175,13 +190,17 @@
     const types = raw.types.map(t => ({ id: id(t.id), name: str(t.name),
       color: /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : '#6b7280', hasBalance: !!t.hasBalance,
       monthlyRate: num(t.monthlyRate), initialOld: num(t.initialOld), initialCurrent: num(t.initialCurrent),
-      resetYearly: !!t.resetYearly, proof: !!t.proof }));
+      resetYearly: !!t.resetYearly, proof: !!t.proof,
+      // Données d'avant cette option : seul « Sans solde » est non rémunéré
+      unpaid: t.unpaid === undefined ? t.id === 'sanssolde' : !!t.unpaid }));
     const known = v => types.some(t => t.id === v) ? v : fail();
     return {
       version: 1,
       settings: { startDate: isDate(s.startDate) ? s.startDate : base.startDate,
         pentecoteTravaillee: !!s.pentecoteTravaillee, requestLeadDays: Math.max(0, num(s.requestLeadDays)),
-        name: str(s.name), employer: str(s.employer), notifications: !!s.notifications },
+        name: str(s.name), employer: str(s.employer), notifications: !!s.notifications,
+        hourlyRate: Math.max(0, num(s.hourlyRate)),
+        hoursPerDay: num(s.hoursPerDay) > 0 && num(s.hoursPerDay) <= 24 ? num(s.hoursPerDay) : base.hoursPerDay },
       types,
       absences: raw.absences.map(a => ({ id: id(a.id), typeId: known(a.typeId), start: date(a.start), end: date(a.end),
         startPm: !!a.startPm, endAm: !!a.endAm,
@@ -193,6 +212,6 @@
   }
 
   const api = { addDays, isDate, parse, iso, easter, holidays, holidayName, isWorkDay, slots, countDays,
-    findOverlap, periodStart, balance, reminders, defaultData, sanitize, round };
+    findOverlap, periodStart, monthEnd, amount, loss, balance, reminders, defaultData, sanitize, round };
   if (typeof module !== 'undefined') module.exports = api; else root.Logic = api;
 })(this);

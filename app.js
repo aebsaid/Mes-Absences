@@ -8,6 +8,7 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const fr = s => s.split('-').reverse().join('/');
   const nb = n => L.round(n).toLocaleString('fr-FR');
+  const eur = n => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
   const STATUS = { prevu: 'Prévu', demande: 'Demandé', accepte: 'Accepté', refuse: 'Refusé' };
 
   let data, tab = 'home', month = today().slice(0, 7), filterYear = '', broken = false;
@@ -53,9 +54,25 @@
   /* ---------- Écrans ---------- */
   const card = a => {
     const t = typeOf(a.typeId);
-    return `<button class="card item" data-abs="${a.id}"><div class="row"><b><span class="dot" style="background:${t.color}"></span>${esc(t.name)}</b><span>${nb(days(a))} j</span></div>
+    return `<button class="card item" data-abs="${a.id}"><div class="row"><b><span class="dot" style="background:${t.color}"></span>${esc(t.name)}</b><span>${nb(days(a))} j${t.unpaid && data.settings.hourlyRate && a.status !== 'refuse' ? ' · −' + eur(L.amount(days(a), data.settings)) : ''}</span></div>
       <div class="muted">${period(a)} · ${STATUS[a.status]}${a.note ? ' · ' + esc(a.note) : ''}</div></button>`;
   };
+
+  function lossSection(now) {
+    if (!data.types.some(t => t.unpaid)) return '';
+    const year = now.slice(0, 4), all = L.loss(data, year + '-01-01', year + '-12-31');
+    const head = `<h2>Manque à gagner ${year}</h2>`;
+    if (!data.settings.hourlyRate) return head + '<div class="card"><p class="muted">Indiquez votre tarif horaire pour estimer le coût des absences sans solde.</p><button data-go="settings">Indiquer mon tarif</button></div>';
+    const months = [];
+    for (let m = 1; m <= 12; m++) {
+      const key = year + '-' + String(m).padStart(2, '0'), l = L.loss(data, key + '-01', L.monthEnd(+year, m));
+      if (l.days || l.pendingDays) months.push(`<div class="row muted"><span>${L.parse(key + '-01').toLocaleDateString('fr-FR', { month: 'long', timeZone: 'UTC' })} · ${nb(l.days + l.pendingDays)} j</span>
+        <span>${l.days ? eur(l.amount) : ''}${l.pendingDays ? (l.days ? ' + ' : '') + eur(l.pendingAmount) + ' en attente' : ''}</span></div>`);
+    }
+    return head + `<div class="card"><div class="row"><b>Accepté (${nb(all.days)} j · ${nb(all.hours)} h)</b><span class="big">${eur(all.amount)}</span></div>
+      <div class="muted">En attente : ${eur(all.pendingAmount)}</div>${months.join('')}
+      <p class="muted">Estimation : ${nb(data.settings.hoursPerDay)} h par jour × ${eur(data.settings.hourlyRate)} de l'heure.</p></div>`;
+  }
 
   const screens = {
     home() {
@@ -75,7 +92,7 @@
             <div class="muted">${t.resetYearly ? 'Année en cours ' + nb(b.current) : 'Reliquat ' + nb(b.old) + ' · période en cours ' + nb(b.current)}</div>
             <div class="muted">Déjà déduit à venir : ${nb(b.planned)} · en attente : ${nb(b.pending)} · solde si tout est accepté : <b>${nb(b.projected)}</b></div>
             <button class="link" data-adjust="${t.id}">Ajouter ou retirer des jours</button></div>`;
-        }).join('') +
+        }).join('') + lossSection(now) +
         '<h2>Prochaines absences</h2>' + (next.map(card).join('') || '<p class="muted">Aucune absence à venir. Touchez + pour en ajouter une.</p>');
     },
     calendar() {
@@ -123,11 +140,13 @@
         <p class="muted">Seules les absences à partir de cette date sont déduites. L'acquisition est ajoutée à chaque fin de mois.</p>
         <label>Mon nom (pour les PDF)<input name="name" value="${esc(s.name)}"></label>
         <label>Employeur ou responsable<input name="employer" value="${esc(s.employer)}"></label>
+        <label>Tarif horaire en euros (pour les absences sans solde)<input type="number" min="0" step="any" inputmode="decimal" name="hourlyRate" value="${s.hourlyRate || ''}"></label>
+        <label>Heures travaillées par jour (7 pour 35 h sur 5 jours)<input type="number" min="0.25" max="24" step="any" inputmode="decimal" name="hoursPerDay" value="${s.hoursPerDay}" required></label>
         <label>Me rappeler de poser une demande (jours avant le départ)<input type="number" min="0" max="365" name="requestLeadDays" value="${s.requestLeadDays}"></label>
         <label class="check"><input type="checkbox" name="pentecoteTravaillee" ${s.pentecoteTravaillee ? 'checked' : ''}>Je travaille le lundi de Pentecôte</label>
         <button class="primary">Enregistrer</button></form>
         <h2>Types d'absence, taux et soldes</h2>${data.types.map(t => `<button class="card item" data-type="${t.id}"><b><span class="dot" style="background:${t.color}"></span>${esc(t.name)}</b>
-          <div class="muted">${t.hasBalance ? '+' + nb(t.monthlyRate) + ' j/mois · départ ' + nb(t.initialOld + t.initialCurrent) + ' j' : 'Sans solde suivi'}${t.proof ? ' · justificatif' : ''}</div></button>`).join('')}
+          <div class="muted">${t.hasBalance ? '+' + nb(t.monthlyRate) + ' j/mois · départ ' + nb(t.initialOld + t.initialCurrent) + ' j' : 'Sans solde suivi'}${t.proof ? ' · justificatif' : ''}${t.unpaid ? ' · non rémunéré' : ''}</div></button>`).join('')}
         <button data-type="">Ajouter un type</button>
         ${data.adjustments.length ? '<h2>Ajustements</h2>' + data.adjustments.map(j => `<div class="card row"><span>${fr(j.date)} · ${esc(typeOf(j.typeId).name)} · ${j.days > 0 ? '+' : ''}${nb(j.days)} j ${esc(j.note)}</span><button class="danger" data-deladj="${j.id}">Supprimer</button></div>`).join('') : ''}
         <h2>Rappels</h2><div class="card"><p class="muted">Les rappels s'affichent à l'ouverture. Application fermée, les notifications ne sont pas garanties : pour une alerte fiable, utilisez « Ajouter à mon agenda ».</p>
@@ -166,7 +185,9 @@
     const update = ev => {
       if (ev && ev.target.name === 'start' && f.elements.end.value < f.elements.start.value) f.elements.end.value = f.elements.start.value;
       const v = read();
-      $('#count').textContent = 'Jours décomptés : ' + nb(days(v));
+      const cost = typeOf(v.typeId).unpaid && v.status !== 'refuse'
+        ? (data.settings.hourlyRate ? ' · Manque à gagner estimé : ' + eur(L.amount(days(v), data.settings)) : ' · Tarif horaire à indiquer dans Réglages') : '';
+      $('#count').textContent = 'Jours décomptés : ' + nb(days(v)) + cost;
       $('#proofRow').hidden = !typeOf(v.typeId).proof;
       // Un arrêt maladie ne se « demande » pas : il est enregistré comme accepté.
       if (ev && ev.target.name === 'typeId' && isNew) f.elements.status.value = typeOf(v.typeId).proof ? 'accepte' : 'prevu';
@@ -194,7 +215,7 @@
   const newAbsence = date => absenceForm({ id: uid(), typeId: data.types[0].id, start: date, end: date, startPm: false, endAm: false, status: 'prevu', note: '', proofSent: false });
 
   function typeForm(id) {
-    const t = typeOf(id) || { id: uid(), name: '', color: '#0b7285', hasBalance: false, monthlyRate: 0, initialOld: 0, initialCurrent: 0, resetYearly: false, proof: false };
+    const t = typeOf(id) || { id: uid(), name: '', color: '#0b7285', hasBalance: false, monthlyRate: 0, initialOld: 0, initialCurrent: 0, resetYearly: false, proof: false, unpaid: false };
     const num = (label, name) => `<label>${label}<input type="number" step="any" name="${name}" value="${L.round(t[name] * 1000) / 1000}"></label>`;
     open(`<form id="f"><h3>${id ? 'Modifier le type' : 'Nouveau type'}</h3>
       <label>Nom<input name="name" value="${esc(t.name)}" required maxlength="40"></label>
@@ -203,6 +224,7 @@
       <div id="bal">${num('Jours acquis par mois', 'monthlyRate')}${num('Solde de départ : reliquat des périodes précédentes', 'initialOld')}${num('Solde de départ : acquis sur la période en cours', 'initialCurrent')}
       <label class="check"><input type="checkbox" name="resetYearly" ${t.resetYearly ? 'checked' : ''}>Remettre à zéro chaque 1er janvier (sinon report sans limite)</label></div>
       <label class="check"><input type="checkbox" name="proof" ${t.proof ? 'checked' : ''}>Justificatif à envoyer (rappel)</label>
+      <label class="check"><input type="checkbox" name="unpaid" ${t.unpaid ? 'checked' : ''}>Non rémunéré (calculer le manque à gagner)</label>
       <div class="buttons"><button class="primary">Enregistrer</button><button type="button" id="close">Annuler</button>${id ? '<button type="button" class="danger" id="del">Supprimer</button>' : ''}</div></form>`);
     const f = $('#f'), e = f.elements;
     const update = () => { $('#bal').hidden = !e.hasBalance.checked; };
@@ -213,7 +235,7 @@
       // Un champ laissé tel quel conserve la valeur exacte (ex. 25/12 jours par mois).
       const val = n => e[n].value === e[n].defaultValue ? t[n] : (+e[n].value || 0);
       const v = { id: t.id, name: e.name.value.trim(), color: e.color.value, hasBalance: e.hasBalance.checked, monthlyRate: val('monthlyRate'),
-        initialOld: val('initialOld'), initialCurrent: val('initialCurrent'), resetYearly: e.resetYearly.checked, proof: e.proof.checked };
+        initialOld: val('initialOld'), initialCurrent: val('initialCurrent'), resetYearly: e.resetYearly.checked, proof: e.proof.checked, unpaid: e.unpaid.checked };
       const i = data.types.findIndex(x => x.id === v.id);
       if (i < 0) data.types.push(v); else data.types[i] = v;
       save(); dialog.close(); render();
@@ -254,10 +276,15 @@
       const b = L.balance(t, data, today());
       return [t.name, b.old, b.current, b.available, b.pending, b.projected];
     });
-    return { from, to, rows, balances };
+    const l = L.loss(data, from, to);
+    const losses = data.settings.hourlyRate && (l.days || l.pendingDays)
+      ? [['Accepté', l.days, l.hours, data.settings.hourlyRate, l.amount],
+        ['En attente', l.pendingDays, L.round(l.pendingDays * data.settings.hoursPerDay), data.settings.hourlyRate, l.pendingAmount]] : [];
+    return { from, to, rows, balances, losses };
   }
   const HEAD = ['Type', 'Début', 'Fin', 'Jours', 'Statut', 'Note'];
   const BHEAD = ['Type', 'Reliquat', 'En cours', 'Disponible', 'En attente', 'Prévisionnel'];
+  const LHEAD = ['Sans solde', 'Jours', 'Heures', 'Tarif horaire (€)', 'Manque à gagner (€)'];
   function reportPdf() {
     const r = report(); if (!r) return;
     const w = [105, 80, 80, 40, 60, 130], bw = [145, 70, 70, 70, 70, 70];
@@ -267,12 +294,15 @@
       { text: `Soldes au ${fr(today())}`, bold: true, gap: 14 }, { row: BHEAD, widths: bw, bold: true },
       ...r.balances.map(b => ({ row: b.map(v => typeof v === 'number' ? nb(v) : v), widths: bw })),
       { text: 'Absences (jours comptés sur la période)', bold: true, gap: 14 }, { row: HEAD, widths: w, bold: true },
-      ...r.rows.map(row => ({ row: row.map(v => typeof v === 'number' ? nb(v) : v), widths: w }))
+      ...r.rows.map(row => ({ row: row.map(v => typeof v === 'number' ? nb(v) : v), widths: w })),
+      ...(r.losses.length ? [{ text: 'Manque à gagner estimé', bold: true, gap: 14 }, { row: LHEAD, widths: [115, 60, 60, 110, 150], bold: true },
+        ...r.losses.map(row => ({ row: row.map(v => typeof v === 'number' ? nb(v) : v), widths: [115, 60, 60, 110, 150] }))] : [])
     ]), 'application/pdf');
   }
   function reportXlsx() {
     const r = report(); if (!r) return;
-    deliver(`releve-${r.from}-${r.to}.xlsx`, X.xlsx([{ name: 'Absences', rows: [HEAD, ...r.rows] }, { name: 'Soldes', rows: [BHEAD, ...r.balances] }]),
+    deliver(`releve-${r.from}-${r.to}.xlsx`, X.xlsx([{ name: 'Absences', rows: [HEAD, ...r.rows] }, { name: 'Soldes', rows: [BHEAD, ...r.balances] },
+      ...(r.losses.length ? [{ name: 'Manque à gagner', rows: [LHEAD, ...r.losses] }] : [])]),
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }
   function requestPdf() {
@@ -437,7 +467,8 @@
     e.preventDefault(); const f = e.target.elements, s = data.settings;
     if (!L.isDate(f.startDate.value) || f.startDate.value < '2000-01-01') return alert('Date de départ invalide.');
     Object.assign(s, { startDate: f.startDate.value, name: f.name.value.trim(), employer: f.employer.value.trim(),
-      requestLeadDays: Math.max(0, +f.requestLeadDays.value || 0), pentecoteTravaillee: f.pentecoteTravaillee.checked });
+      requestLeadDays: Math.max(0, +f.requestLeadDays.value || 0),
+      hourlyRate: Math.max(0, +f.hourlyRate.value || 0), hoursPerDay: +f.hoursPerDay.value || 7, pentecoteTravaillee: f.pentecoteTravaillee.checked });
     save(); render(); toast('Réglages enregistrés.');
   });
 
